@@ -1,6 +1,7 @@
 'use client';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { US_REGION_LABELS, projectIN } from '../lib/regions';
+import HowItWorks from './HowItWorks';
 import { getRegion, buildContext, analyse, analyseRoute, comparePlans, allocate, routeRisks, planFacts, cutOf, feasibilityChecks, ACTION_LABEL } from '../lib/engine';
 
 // ALL NETWORK AND ORDER DATA IS SAMPLE DATA (invented for this demo) unless real operational data is loaded from Supabase.
@@ -82,6 +83,14 @@ function resetEveryPromisePlan(Rg, an) {
   };
 }
 
+const HOW_STEPS = [
+  { title: 'Pick a disruption', text: 'Choose a saved scenario such as the Agra corridor closure, monsoon rain or a sort-centre overload, or use Live now for today\'s weather and TomTom traffic.', where: 'Region & scenario panel, on the right.' },
+  { title: 'Choose a shipment', text: 'Set the origin, destination and parcels per day. The map highlights the planned route, closed roads, weather cuts and lanes over capacity.', where: 'Your shipment, under the map.' },
+  { title: 'See what is at risk', text: 'Network Watch counts how many parcels will miss their delivery promise if nothing is done, and why: no lane capacity, a hub over capacity, or road delay.', where: 'Step 2 Quantify.' },
+  { title: 'Compare recovery plans', text: 'Switch responses on or off: divert parcels, add temporary trucks or a sort shift, prioritise SLA-critical parcels, or give a new promise date. Or press Recommend a plan and the optimiser compares all 16 combinations and picks the lowest total cost.', where: 'Step 3 Optimise.' },
+  { title: 'Check the recommendation', text: 'Read the route changes, the line-by-line cost, the feasibility checklist and the alternatives, so you can see exactly why this plan won.', where: 'Step 4 Recommend.' },
+  { title: 'Ask the copilot, then approve', text: 'Ask questions in English or Hinglish, like \u201cAgra corridor mein kitne parcels late honge?\u201d. The copilot can propose a plan, but only the manager can approve or reject it. Approval records the decision only.', where: 'Step 5 Explain and approve.' },
+];
 export default function Home() {
   const [rg, setRg] = useState('in'), [usRegion, setUsRegion] = useState('all'), [sid, setSid] = useState('agra'), [liveD, setLiveD] = useState({}), [k, setK] = useState(100);
   const [sel, setSel] = useState(NONE), [ex, setEx] = useState(null), [rec, setRec] = useState(null);
@@ -173,7 +182,7 @@ export default function Home() {
     pri: `SLA-critical ${word} (about ${critPct || Math.round(C.critShare * 100)}% of those at risk) get the scarce capacity first; the rest are rescheduled or late. Free.`,
     prm: `Gives a new date to the ${word} nothing else can carry, before customers are let down. ${cur}${C.credit} credit each${india ? `, plus an assumed ${cur}${C.trust} trust cost (double for SLA-critical)` : ''}.`
   };
-  const OPTS = [['div', 'Divert volume to unaffected lanes'], ['cap', india ? 'Add temporary capacity (market trucks, extra sort shift)' : 'Add temporary capacity'], ['pri', `Prioritize SLA-critical ${word}`], ['prm', 'Adjust delivery promises (+1 day)']];
+  const OPTS = [['div', 'Divert volume to unaffected lanes'], ['cap', india ? 'Add temporary capacity (market trucks, extra sort shift)' : 'Add temporary capacity'], ['pri', `Prioritise SLA-critical ${word}`], ['prm', 'Adjust delivery promises (+1 day)']];
   const selText = s => OPT_KEYS.filter(x => s[x]).map(x => ACTION_LABEL[x]).join(' + ') || 'Do nothing';
   const best = cmp.best, nextAlt = cmp.ranked[1];
   const diversionOnly = useMemo(() => allocate(Rg, V, { div: true, cap: false, pri: false, prm: false }), [Rg, V]);
@@ -218,12 +227,13 @@ export default function Home() {
     setQ(''); setAsking(true); const hist = chat.slice(-6).map(m => ({ role: m.role, text: m.text }));
     setChat(c => [...c, { role: 'user', text: question }]);
     try {
-      const r = await fetch('/api/copilot', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, history: hist, state: copilotState() }) });
-      const j = await r.json(); if (!r.ok) throw new Error(j.error || 'failed');
+      const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 30000);
+      const r = await fetch('/api/copilot', { signal: ac.signal, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, history: hist, state: copilotState() }) });
+      clearTimeout(tm); const j = await r.json(); if (!r.ok) throw new Error(j.error || 'failed');
       setChat(c => [...c, { role: 'assistant', text: j.text, evidence: j.evidence, mode: j.mode, note: j.note }]);
       if (j.proposal?.route && (j.proposal.route.from !== from || j.proposal.route.to !== to)) { setFrom(j.proposal.route.from); setTo(j.proposal.route.to); setScope('route'); }
-      if (j.proposal) setProposal({ ...j.proposal, from: 'copilot' });
-    } catch (e) { setChat(c => [...c, { role: 'assistant', text: `The copilot is unavailable right now (${e.message}). The numbers on this page are still current.`, mode: 'error' }]); }
+      if (j.proposal) { setProposal({ ...j.proposal, from: 'copilot' }); setSaveMsg(null); }
+    } catch (e) { setChat(c => [...c, { role: 'assistant', text: e.name === 'AbortError' ? 'The copilot took too long to answer. Please try again; the numbers on this page are still current.' : 'The copilot is unavailable right now. The numbers on this page are still current.', mode: 'error' }]); }
     setAsking(false);
   };
   const proposeCurrent = (s, why) => { const p = allocate(Rg, V, s); setProposal({ sel: s, reason: why, facts: { scenario: scName, ...planFacts(V, p) }, from: 'optimiser' }); setSaveMsg(null); };
@@ -250,7 +260,8 @@ export default function Home() {
   return (<main>
     <header className="top">
       <div><h1>Network Watch</h1>
-        <p className="sub">When weather, road traffic or a sort-centre overload hits the network, which {word} miss their promise, and what should the manager do?</p></div>
+        <p className="sub">When weather, road traffic or a sort-centre overload hits the network, which {word} miss their promise, and what should the manager do?</p>
+        <HowItWorks steps={HOW_STEPS} accent="#0f766e" /></div>
       <div className="status" aria-label="Data sources">
         {india && <span className={`pill ${data?.source === 'supabase' ? 'ok' : ''}`} title={data?.source === 'supabase' ? (data.sample ? 'Supabase contains sample rows' : 'Operational data loaded from Supabase') : 'Using built-in sample network data for this prototype'}><i />Data: {data?.source === 'supabase' ? (data.sample ? 'Supabase (sample rows)' : 'Supabase') : 'built-in sample'}</span>}
         {india && <span className={`pill ${traffic?.live ? (traffic.failed?.length ? 'warn' : 'ok') : ''}`} title={traffic?.reason || ''}><i />Traffic: {traffic?.live ? `TomTom live, ${Object.keys(traffic.lanes || {}).length}/${Rg.L.length} lanes${traffic.loading ? '…' : ''}` : traffic?.loading ? 'loading…' : 'estimated'}</span>}
@@ -282,7 +293,7 @@ export default function Home() {
           })}
           {route.best?.legs.map(({ lane: l }) => { const g = geom(l.key) || [P[l.a], P[l.b]], ratio = l.travelMin / Math.max(1, l.freeMin); return <polyline key={'r' + l.key} points={g.map(p => p.join(',')).join(' ')} fill="none" strokeWidth={l.c / 1400 + 6} strokeOpacity=".35" strokeLinecap="round" style={{ stroke: ratio > 1.3 ? 'var(--bad)' : ratio > 1.1 ? 'var(--warn)' : 'var(--ink)' }}><title>{l.roadClosed ? `Your planned route: ${N[l.a]}–${N[l.b]} is closed (simulated)` : `Your route: ${N[l.a]}–${N[l.b]}, ${Math.round(l.travelMin)} min, delay ${Math.round(l.delayMin)} min`}</title></polyline>; })}
           {divPaths.map((p, i) => <polyline key={'d' + i} points={[p.from, ...p.via, p.to].map(h => P[h].join(',')).join(' ')} fill="none" strokeWidth="2.5" strokeDasharray="2 5" strokeLinecap="round" style={{ stroke: 'var(--ink)' }}><title>{`Diversion: ${f(p.units)} ${word} ${N[p.from]}→${N[p.to]} via ${p.via.map(x => N[x]).join(', ')}`}</title></polyline>)}
-          {Object.entries(P).map(([id, [x, y]]) => { const c = an.ctx.cuts[id], hs = an.hubs.find(h => h.id === id); return <g key={id}><circle cx={x} cy={y} r={hs && hs.over > 0 ? 12 : 9} strokeWidth="3" style={{ fill: hs && hs.over > 0 ? 'var(--bad)' : 'var(--panel)', stroke: c > .5 ? 'var(--bad)' : c > .15 ? 'var(--warn)' : 'var(--ok)' }}><title>{`${N[id]}${hs ? `: sorting ${f(hs.load)} of ${f(hs.eff)} capacity` : ''}`}</title></circle><text className="lbl" x={x + 14} y={y + 4} style={Rg.vb === "0 0 900 600" || india ? { fontSize: 14 } : undefined}>{N[id]}</text></g>; })}
+          {Object.entries(P).map(([id, [x, y]]) => { const c = an.ctx.cuts[id], hs = an.hubs.find(h => h.id === id); return <g key={id}><circle cx={x} cy={y} r={hs && hs.over > 0 ? 12 : 9} strokeWidth="3" style={{ fill: hs && hs.over > 0 ? 'var(--bad)' : 'var(--panel)', stroke: c > .5 ? 'var(--bad)' : c > .15 ? 'var(--warn)' : 'var(--ok)' }}><title>{`${N[id]}${hs ? `: sorting ${f(hs.load)} of ${f(hs.eff)} capacity` : ''}`}</title></circle><text className="lbl" x={x + 14} y={india && id === 'MRT' ? y - 10 : india && id === 'DEL' ? y + 12 : y + 4} style={Rg.vb === "0 0 900 600" || india ? { fontSize: 14 } : undefined}>{N[id]}</text></g>; })}
         </svg>
         <div className="legend">Teal: under 85% of remaining capacity. Amber: 85-100%. Red: over capacity. Line width: original capacity. Hub ring: weather cut.{india ? ' Filled red hub: sort centre over capacity. Red dashed lane: road closed (simulated). Shaded band: your route (darker amber/red = more traffic delay). Dotted: diversions in your plan.' : ''}{india && traffic?.live ? ' Lanes follow real road geometry from TomTom.' : ''}</div>
         {india && <>
@@ -365,8 +376,9 @@ export default function Home() {
           <tr><td>Late-parcel penalty</td><td>{f(best.late - best.lateCrit)} standard + {f(best.lateCrit)} SLA-critical</td><td>{money(C.lateStd)} / standard; {money(C.lateCrit)} / critical</td><td>({f(best.late - best.lateCrit)} × {money(C.lateStd)}) + ({f(best.lateCrit)} × {money(C.lateCrit)})</td><td>{money(best.shadow.late)}</td><td>Assumption: proxy penalty, not measured actual loss</td></tr>
           <tr><th colSpan={4}>Total modelled objective</th><th>{money(best.objective)} / day</th><td>Operating cost + assumed trust + assumed late penalties</td></tr>
         </tbody></table></div>
-        <p className="note">All unit costs and penalties are illustrative assumptions, not Delhivery rates. Transport unit cost is the average modelled path cost for the parcels diverted in this plan.</p>
+        <p className="note">All unit costs and penalties are illustrative assumptions, not any real carrier's rates. Transport unit cost is the average modelled path cost for the parcels diverted in this plan.</p>
         <h3 style={{ margin: '14px 0 6px', fontSize: 14 }}>Feasibility checklist for this recommendation</h3>
+        {feasibility.some(c => c.pass === false) && <p className="note" style={{ color: 'var(--bad)', fontWeight: 600 }}>Warning: at least one check below fails. This is still the lowest-cost option, but review the failed check before approving.</p>}
         <div style={{ overflowX: 'auto' }}><table><thead><tr><th>Check</th><th>Status</th><th>What this means</th></tr></thead><tbody>{feasibility.map((check, i) => <tr key={i}><td>{check.label}</td><td><b style={{ color: check.pass === null ? 'var(--muted)' : check.pass ? 'var(--ok)' : 'var(--bad)' }}>{check.pass === null ? 'N/A' : check.pass ? 'PASS' : 'FAIL'}</b></td><td>{check.detail}</td></tr>)}</tbody></table></div>
         <p className="note">These checks validate constraints represented in the prototype only. They do not verify live truck/driver availability, actual rosters, or operational execution.</p>
         <div className="row" style={{ marginTop: 10 }}>
@@ -396,7 +408,7 @@ export default function Home() {
       {ex?.text && <div className="verdict"><div>{ex.text}</div><div className="note">Source: {ex.source}. Written only from the numbers above.</div></div>}
 
       <h2 style={{ marginTop: 14 }}>Operations copilot</h2>
-      <p className="note" style={hint}>Ask in English or Hinglish; the copilot responds in the language of your question. Answers come from the same data and optimiser as this page, with sources. The copilot can propose a plan; only you can approve it.</p>
+      <p className="note" style={hint}>Ask in English or Hinglish; the AI copilot replies in your language (if the AI is busy, a rule-based answer is shown in English). Answers come from the same data and optimiser as this page, with sources. The copilot can propose a plan; only you can approve it.</p>
       <p className="verdict" style={{ fontWeight: 400, margin: '0 0 8px' }}><b>Answering for:</b> {routeView ? `${N[from]} → ${N[to]}, ${f(shipVol)} parcels/day (planned ${route.best.hubs.map(h => N[h]).join(' → ')})` : `the whole ${Rg.name} network`} · {scName}{india ? ` · traffic ${trafficSource.live ? 'live' : 'estimated'}` : ''} · {atRisk > .5 ? `${f(atRisk)} ${word}/day at risk` : 'nothing at risk'}</p>
       <div className="row">{(routeView ? [
         `Why is ${N[from]} → ${N[to]} at risk?`,
